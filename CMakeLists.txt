@@ -46,7 +46,14 @@ pico_enable_stdio_usb(Selfy-Water 1)
 
 # Add the standard library to the build
 target_link_libraries(Selfy-Water
-        pico_stdlib)
+        pico_stdlib
+        pico_cyw43_arch_lwip_threadsafe_background
+        hardware_flash
+        pico_flash
+        hardware_watchdog
+        pico_rand
+        pico_mbedtls
+)
 
 # Add the standard include files to the build
 target_include_directories(Selfy-Water PRIVATE
