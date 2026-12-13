@@ -35,7 +35,7 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(Selfy-Water Selfy-Water.cpp )
+add_executable(Selfy-Water Selfy-Water.cpp wifi_utils.cpp flash_utils.cpp )
 
 pico_set_program_name(Selfy-Water "Selfy-Water")
 pico_set_program_version(Selfy-Water "0.1")
