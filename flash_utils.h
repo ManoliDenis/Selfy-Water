@@ -20,6 +20,6 @@ typedef struct{
 // Clears network login data
 void clear_nfdt_safe();
 // Save  network login data
-int save_nfdt_safe(login_packet *credentials);
+int save_nfdt_th_safe(login_packet* credentials);
 // Get network login data
 int get_nfdt(unsigned char* ssid, unsigned char* psswd);

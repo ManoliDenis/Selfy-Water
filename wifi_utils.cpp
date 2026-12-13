@@ -3,40 +3,361 @@
 #include "pico/stdlib.h"
 #include <stdio.h>
 #include <stdint.h>
+#include "lwip/udp.h"
+#include "lwip/pbuf.h"
+#include "lwip/ip_addr.h"
+#include "hardware/watchdog.h"
+#include "lwip/tcp.h"
+#include "pico/util/queue.h"
+#include "flash_utils.h"
+#include "pico/multicore.h"
+#include <string.h>
 
 
-//Try to connect to iwif
-int wifi_connect(char *SSID, char* PASSWORD)
+int init_status = -1;
+
+static volatile bool credentials_received = false;
+static char received_ssid[64];
+static char received_pswd[64];
+static login_packet credentials;
+
+// AI assisted because nu voiam sa scriu o intreaga functie
+static err_t on_ap_tcp_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
 {
-        if(SSID == 0 ||  PASSWORD == 0)
-        {
-            printf("wifi_utils:either ssid or password is nullptr");
-            return -1;
-        }
-
-        printf("Connecting to Wi-Fi...\n");
-    if (cyw43_arch_wifi_connect_timeout_ms("Your Wi-Fi SSID", "Your Wi-Fi Password", CYW43_AUTH_WPA2_AES_PSK, 30000)) {
-        printf("failed to connect.\n");
-        return 1;
-    }
-    else 
+    if (p == NULL)
     {
-        printf("Connected.\n");
-        // Read the ip address in a human readable way
-        uint8_t *ip_address = (uint8_t*)&(cyw43_state.netif[0].ip_addr.addr);
-        printf("IP address %d.%d.%d.%d\n", ip_address[0], ip_address[1], ip_address[2], ip_address[3]);
-        return 0;
+        tcp_close(tpcb);
+        return ERR_OK;
     }
+
+    if (err != ERR_OK)
+    {
+        pbuf_free(p);
+        return err;
+    }
+
+    char buf[130];
+    uint16_t len = p->tot_len < (sizeof(buf) - 1) ? p->tot_len : (sizeof(buf) - 1);
+    pbuf_copy_partial(p, buf, len, 0);
+    buf[len] = '\0';
+
+    tcp_recved(tpcb, p->tot_len);
+    pbuf_free(p);
+
+    char *newline = strpbrk(buf, "\r\n");
+    if (newline != NULL)
+    {
+        *newline = '\0';
+    }
+
+    char *sep = strchr(buf, '|');
+    if (sep != NULL)
+    {
+        *sep = '\0';
+        strncpy(received_ssid, buf, sizeof(received_ssid) - 1);
+        received_ssid[sizeof(received_ssid) - 1] = '\0';
+
+        strncpy(received_pswd, sep + 1, sizeof(received_pswd) - 1);
+        received_pswd[sizeof(received_pswd) - 1] = '\0';
+
+        const char *ack = "OK\n";
+        tcp_write(tpcb, ack, strlen(ack), TCP_WRITE_FLAG_COPY);
+        tcp_output(tpcb);
+
+        credentials_received = true;
+    }
+
+    return ERR_OK;
 }
 
-int initialize_wifi_station_mode()
+static err_t on_ap_tcp_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
 {
-        // Initialise the Wi-Fi chip
-    if (cyw43_arch_init()) {
-        printf("Wi-Fi init failed\n");
+    if (err != ERR_OK || newpcb == NULL)
+    {
+        return ERR_VAL;
+    }
+
+    tcp_recv(newpcb, on_ap_tcp_recv);
+    return ERR_OK;
+}
+
+bool start_ap_tcp_server(uint16_t port)
+{
+    cyw43_arch_lwip_begin();
+
+    struct tcp_pcb *pcb = tcp_new();
+    if (pcb == NULL)
+    {
+        cyw43_arch_lwip_end();
+        return false;
+    }
+
+    if (tcp_bind(pcb, IP_ADDR_ANY, port) != ERR_OK)
+    {
+        tcp_close(pcb);
+        cyw43_arch_lwip_end();
+        return false;
+    }
+
+    struct tcp_pcb *listen_pcb = tcp_listen(pcb);
+    if (listen_pcb == NULL)
+    {
+        tcp_close(pcb);
+        cyw43_arch_lwip_end();
+        return false;
+    }
+
+    tcp_accept(listen_pcb, on_ap_tcp_accept);
+    cyw43_arch_lwip_end();
+    return true;
+}
+
+typedef struct {
+    char payload[128];
+} net_msg_t;
+
+static queue_t net_to_work_queue;
+static queue_t work_to_net_queue;
+static struct tcp_pcb *volatile active_client = NULL;
+
+void init_dual_buffers(void)
+{
+    queue_init(&net_to_work_queue, sizeof(net_msg_t), 8);
+    queue_init(&work_to_net_queue, sizeof(net_msg_t), 8);
+}
+
+static void on_sta_tcp_err(void *arg, err_t err)
+{
+    active_client = NULL;
+}
+
+static err_t on_sta_tcp_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
+{
+    if (p == NULL)
+    {
+        active_client = NULL;
+        tcp_close(tpcb);
+        return ERR_OK;
+    }
+
+    if (err != ERR_OK)
+    {
+        pbuf_free(p);
+        return err;
+    }
+
+    net_msg_t msg;
+    uint16_t len = p->tot_len < (sizeof(msg.payload) - 1) ? p->tot_len : (sizeof(msg.payload) - 1);
+    pbuf_copy_partial(p, msg.payload, len, 0);
+    msg.payload[len] = '\0';
+
+    tcp_recved(tpcb, p->tot_len);
+    pbuf_free(p);
+
+    queue_try_add(&net_to_work_queue, &msg);
+    return ERR_OK;
+}
+
+static err_t on_sta_tcp_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
+{
+    if (err != ERR_OK || newpcb == NULL)
+    {
+        return ERR_VAL;
+    }
+
+    if (active_client != NULL)
+    {
+        tcp_close(active_client);
+    }
+
+    active_client = newpcb;
+    tcp_recv(newpcb, on_sta_tcp_recv);
+    tcp_err(newpcb, on_sta_tcp_err);
+    return ERR_OK;
+}
+
+bool start_sta_tcp_server(uint16_t port)
+{
+    cyw43_arch_lwip_begin();
+
+    struct tcp_pcb *pcb = tcp_new();
+    if (pcb == NULL)
+    {
+        cyw43_arch_lwip_end();
+        return false;
+    }
+
+    if (tcp_bind(pcb, IP_ADDR_ANY, port) != ERR_OK)
+    {
+        tcp_close(pcb);
+        cyw43_arch_lwip_end();
+        return false;
+    }
+
+    struct tcp_pcb *listen_pcb = tcp_listen(pcb);
+    if (listen_pcb == NULL)
+    {
+        tcp_close(pcb);
+        cyw43_arch_lwip_end();
+        return false;
+    }
+
+    tcp_accept(listen_pcb, on_sta_tcp_accept);
+    cyw43_arch_lwip_end();
+    return true;
+}
+
+void send_to_active_client(const char *data)
+{
+    if (active_client == NULL)
+    {
+        return;
+    }
+
+    cyw43_arch_lwip_begin();
+    if (active_client != NULL)
+    {
+        if (tcp_write(active_client, data, strlen(data), TCP_WRITE_FLAG_COPY) == ERR_OK)
+        {
+            tcp_output(active_client);
+        }
+    }
+    cyw43_arch_lwip_end();
+}
+
+void send_udp_discovery_beacon(struct udp_pcb *upcb, uint16_t port)
+{
+    const char *beacon = "SELFY_WATER_ONLINE";
+    uint16_t len = strlen(beacon);
+
+    cyw43_arch_lwip_begin();
+    struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, len, PBUF_RAM);
+    if (p != NULL)
+    {
+        memcpy(p->payload, beacon, len);
+        udp_sendto(upcb, p, IP_ADDR_BROADCAST, port);
+        pbuf_free(p);
+    }
+    cyw43_arch_lwip_end();
+}
+
+int initialize_network_mode()
+{
+
+    if(watchdog_caused_reboot())
+    {
+        printf("[WARNING]wifi_utils: if you tried to connect to a network recently and see this, then the credentials might've been wrong\r\n");
+    }
+    uint8_t ssid[64],pswd[64];
+    int flash_nfdt_status;
+    
+    flash_nfdt_status = get_nfdt(ssid, pswd);
+
+    if(flash_nfdt_status == -1)
+    {
+        printf("[ERROR]wifi_utils: invalid location for ssid or pswd\r\n");
         return -1;
     }
-    // Enable wifi station
-    cyw43_arch_enable_sta_mode();
+
+    init_status = cyw43_arch_init();
+    if(init_status != 0)
+    {
+        printf("[ERROR]wifi_utils: Cannot initialize cyw43_arch. Errno:[%d]\r\n", init_status);
+        return -2;
+    }
+
+    if(flash_nfdt_status == -2) // Empty Sector we go AP mode
+    {
+        cyw43_arch_enable_ap_mode("Selfy-Water-Setup", "12345678", CYW43_AUTH_WPA2_AES_PSK);
+        start_ap_tcp_server(6769);
+        while(!credentials_received)
+        {
+            // Read Packets till special packet comes
+            sleep_ms(50);
+        }
+        sleep_ms(300);
+        
+        credentials.ssid = (unsigned char*)received_ssid;
+        credentials.pswd = (unsigned char*)received_pswd;
+        cyw43_arch_deinit();
+        save_nfdt_th_safe(&credentials);
+
+
+        watchdog_reboot(0,0,0); 
+        while(1);
+    }
+    else // Found credentials trying to login
+    { 
+        cyw43_arch_enable_sta_mode();
+        int connection_status = cyw43_arch_wifi_connect_timeout_ms((char*)ssid, (char*)pswd, CYW43_AUTH_WPA2_AES_PSK, 30000);
+        if (connection_status != 0)
+        {
+            printf("[ERROR]wifi_utils: could not connect to the network. errno:[%d]\r\n", connection_status);
+            cyw43_arch_deinit();
+            clear_nfdt_safe();
+            watchdog_reboot(0, 0, 0);
+            while (1)
+            {
+                tight_loop_contents();
+            }
+        }
+
+        init_dual_buffers();
+        multicore_launch_core1(core1_worker);
+        start_sta_tcp_server(5005);
+
+        cyw43_arch_lwip_begin();
+        struct udp_pcb *beacon_pcb = udp_new();
+        cyw43_arch_lwip_end();
+
+        uint32_t last_beacon_ms = 0;
+        net_msg_t outgoing_msg;
+        volatile bool stop_condition = false;
+
+        while (!stop_condition)
+        {
+            if (active_client == NULL && beacon_pcb != NULL)
+            {
+                uint32_t now = to_ms_since_boot(get_absolute_time());
+                if (now - last_beacon_ms >= 3000)
+                {
+                    send_udp_discovery_beacon(beacon_pcb, 5006);
+                    last_beacon_ms = now;
+                }
+            }
+
+            while (queue_try_remove(&work_to_net_queue, &outgoing_msg))
+            {
+                send_to_active_client(outgoing_msg.payload);
+            }
+
+            sleep_ms(10);
+        }
+    }
     return 0;
+}
+
+void core1_worker(void)
+{
+    net_msg_t incoming_cmd;
+    net_msg_t reply_msg;
+
+    while (1)
+    {
+        if (queue_try_remove(&net_to_work_queue, &incoming_cmd))
+        {
+            if (strncmp(incoming_cmd.payload, "READ", 4) == 0)
+            {
+                snprintf(reply_msg.payload, sizeof(reply_msg.payload), "MOISTURE:65\n");
+                queue_try_add(&work_to_net_queue, &reply_msg);
+            }
+            else if (strncmp(incoming_cmd.payload, "WATER", 5) == 0)
+            {
+                snprintf(reply_msg.payload, sizeof(reply_msg.payload), "PUMP_OK\n");
+                queue_try_add(&work_to_net_queue, &reply_msg);
+            }
+        }
+
+        sleep_ms(10);
+    }
 }

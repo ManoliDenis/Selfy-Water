@@ -79,7 +79,7 @@
     {
         if(credentials == nullptr || credentials->ssid == nullptr || credentials->pswd == nullptr)
         {
-            printf("flash_utils:login_pack contains null values\r\n");
+            printf("[ERROR]flash_utils:login_pack contains null values\r\n");
             return -1;
         }
         flash_safe_execute(save_nfdt,(void*)(credentials), UINT32_MAX);
@@ -92,7 +92,7 @@
     {
         if(ssid == 0 || psswd == 0)
         {
-            printf("flash_utils:either ssid or psswd is nullptr\r\n");
+            printf("[ERROR]flash_utils:either ssid or psswd is nullptr\r\n");
             return -1;
         }
         
@@ -103,7 +103,7 @@
         
         if (left_hand_of_god[0] == 0xFF || left_hand_of_god[0] == '\0')
         {
-            printf("flash_utils: credentials sector is either empty(0xFF) or the first character is the terminator(\\0)");
+            printf("[WARNING]flash_utils: credentials sector is either empty(0xFF) or the first character is the terminator(\\0)");
             return -2;
         }
 

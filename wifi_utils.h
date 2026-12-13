@@ -7,5 +7,5 @@
 */
 
 
-int initialize_wifi_station_mode();
-int wifi_connect();
+int initialize_network_mode(void);
+void core1_worker(void);
