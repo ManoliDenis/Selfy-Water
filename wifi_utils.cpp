@@ -341,20 +341,35 @@ void core1_worker(void)
 {
     net_msg_t incoming_cmd;
     net_msg_t reply_msg;
+    float moisture = 65.42f; // Dummy variable
 
     while (1)
     {
         if (queue_try_remove(&net_to_work_queue, &incoming_cmd))
         {
-            if (strncmp(incoming_cmd.payload, "READ", 4) == 0)
+            memset(&reply_msg, 0, sizeof(reply_msg));
+
+            switch (incoming_cmd.payload[0])
             {
-                snprintf(reply_msg.payload, sizeof(reply_msg.payload), "MOISTURE:65\n");
-                queue_try_add(&work_to_net_queue, &reply_msg);
-            }
-            else if (strncmp(incoming_cmd.payload, "WATER", 5) == 0)
-            {
-                snprintf(reply_msg.payload, sizeof(reply_msg.payload), "PUMP_OK\n");
-                queue_try_add(&work_to_net_queue, &reply_msg);
+                case '1':
+                    snprintf(reply_msg.payload, sizeof(reply_msg.payload), "OK\n");
+                    queue_try_add(&work_to_net_queue, &reply_msg);
+                    break;
+
+                case '2':
+                    snprintf(reply_msg.payload, sizeof(reply_msg.payload), "OK\n");
+                    queue_try_add(&work_to_net_queue, &reply_msg);
+                    break;
+
+                case '3':
+                    snprintf(reply_msg.payload, sizeof(reply_msg.payload), "%.2f\n", moisture);
+                    queue_try_add(&work_to_net_queue, &reply_msg);
+                    break;
+
+                case '4':
+                    snprintf(reply_msg.payload, sizeof(reply_msg.payload), "OK\n");
+                    queue_try_add(&work_to_net_queue, &reply_msg);
+                    break;
             }
         }
 
