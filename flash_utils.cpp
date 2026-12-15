@@ -103,7 +103,7 @@
         
         if (left_hand_of_god[0] == 0xFF || left_hand_of_god[0] == '\0')
         {
-            printf("[WARNING]flash_utils: credentials sector is either empty(0xFF) or the first character is the terminator(\\0)");
+            printf("[WARNING]flash_utils: credentials sector is either empty(0xFF) or the first character is the terminator(\\0)\r\n");
             return -2;
         }
 

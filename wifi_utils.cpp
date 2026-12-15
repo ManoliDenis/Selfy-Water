@@ -16,6 +16,17 @@
 
 int init_status = -1;
 
+
+static volatile bool should_reset = false;
+void board_should_reset()
+{
+    if(should_reset)
+    {
+        printf("[INFO]wifi_utils: Main core initiated reset.\r\n");
+        watchdog_reboot(0,0,0);
+    }
+}
+
 static volatile bool credentials_received = false;
 static char received_ssid[64];
 static char received_pswd[64];
@@ -41,6 +52,7 @@ static err_t on_ap_tcp_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err
     pbuf_copy_partial(p, buf, len, 0);
     buf[len] = '\0';
 
+
     tcp_recved(tpcb, p->tot_len);
     pbuf_free(p);
 
@@ -49,7 +61,8 @@ static err_t on_ap_tcp_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err
     {
         *newline = '\0';
     }
-
+    
+    printf("[DEBUG] AP TCP recv (%u bytes): [%s]\r\n", len, buf);
     char *sep = strchr(buf, '|');
     if (sep != NULL)
     {
@@ -72,6 +85,7 @@ static err_t on_ap_tcp_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err
 
 static err_t on_ap_tcp_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
 {
+    printf("[DEBUG] AP TCP client connected\r\n");
     if (err != ERR_OK || newpcb == NULL)
     {
         return ERR_VAL;
@@ -241,6 +255,7 @@ void send_udp_discovery_beacon(struct udp_pcb *upcb, uint16_t port)
     cyw43_arch_lwip_end();
 }
 
+// The only function made be' me
 int initialize_network_mode()
 {
 
@@ -268,26 +283,39 @@ int initialize_network_mode()
 
     if(flash_nfdt_status == -2) // Empty Sector we go AP mode
     {
+        printf("[INFO]wifi_utils: No credentials found.\r\n");
         cyw43_arch_enable_ap_mode("Selfy-Water-Setup", "12345678", CYW43_AUTH_WPA2_AES_PSK);
+        printf("[INFO]wifi_utils: Starting tcp server...\r\n");
         start_ap_tcp_server(6769);
+        printf("[INFO]wifi_utils: TCP server started successfuly.\r\n");
         while(!credentials_received)
         {
             // Read Packets till special packet comes
-            sleep_ms(50);
+            //printf("[INFO]wifi_utils: Waiting for credential package.\r\n");
+            //sleep_ms(5000);
         }
+        printf("[INFO]wifi_utils: Credentials packet received.\r\n");
         sleep_ms(300);
         
         credentials.ssid = (unsigned char*)received_ssid;
         credentials.pswd = (unsigned char*)received_pswd;
-        cyw43_arch_deinit();
+        
+        printf("[INFO]wifi_utils: Saving credential to flash memory.\r\n");
         save_nfdt_th_safe(&credentials);
 
+        printf("[INFO]wifi_utils: Deinitializing cyw43_arch...\r\n");
+        cyw43_arch_deinit();
 
+        printf("[INFO]wifi_utils: Restarting board...\r\n");
         watchdog_reboot(0,0,0); 
         while(1);
     }
     else // Found credentials trying to login
     { 
+        printf("[INFO]wifi_utils: Found credentials.\r\n");
+        printf("[INFO]wifi_utils: Credentials: [%s|%s].\r\n",ssid,pswd);
+
+        printf("[INFO]wifi_utils: Entering station mode...\r\n");
         cyw43_arch_enable_sta_mode();
         int connection_status = cyw43_arch_wifi_connect_timeout_ms((char*)ssid, (char*)pswd, CYW43_AUTH_WPA2_AES_PSK, 30000);
         if (connection_status != 0)
@@ -301,9 +329,13 @@ int initialize_network_mode()
                 tight_loop_contents();
             }
         }
+        printf("[INFO]wifi_utils: Connection status: Good\r\n");
 
+        printf("[INFO]wifi_utils: Initializing buffers...\r\n");
         init_dual_buffers();
+        printf("[INFO]wifi_utils: Launching worker on core1...\r\n");
         multicore_launch_core1(core1_worker);
+        printf("[INFO]wifi_utils: Strating TCP server...\r\n");
         start_sta_tcp_server(5005);
 
         cyw43_arch_lwip_begin();
@@ -369,6 +401,7 @@ void core1_worker(void)
                 case '4':
                     snprintf(reply_msg.payload, sizeof(reply_msg.payload), "OK\n");
                     queue_try_add(&work_to_net_queue, &reply_msg);
+                    should_reset = true;
                     break;
             }
         }

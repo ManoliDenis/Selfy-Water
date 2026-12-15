@@ -9,3 +9,4 @@
 
 int initialize_network_mode(void);
 void core1_worker(void);
+void board_should_reset();
