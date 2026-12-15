@@ -13,10 +13,5 @@ int main()
     stdio_init_all();
     //clear_nfdt_safe(); //To be removed later
     sleep_ms(15000);
-    initialize_network_mode();
-    while(1)
-    {
-        board_should_reset();
-    }
-
+    initialize_network_mode();// Enters in a loop
 }
