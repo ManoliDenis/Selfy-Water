@@ -18,13 +18,13 @@ mit inventor  -> https://ai2a.appinventor.mit.edu <br>
 3. Now to check if you are truly connected press the **PING BUTTON**, you should see an **OK** in the textbox below <br>
 4. Done!(Good Yob) <br>
 # Media
-![image](media/App_Control_Panel_Logic.png)
+![image](Media/App_Control_Panel_Logic.png)
 
-![image](media/App_Main_Panel.png)
+![image](Media/App_Main_Panel.png)
 
-![image](media/App_Main_Panel_Logic.png)
+![image](Mdia/App_Main_Panel_Logic.png)
 
-![image](media/App_Control_Panel.png)
+![image](Media/App_Control_Panel.png)
 
 # FINDING OUT THE PICO'S ADDRESS
 
