@@ -30,3 +30,6 @@ mit inventor  -> https://ai2a.appinventor.mit.edu <br>
 
 There are multiple ways to find out the Pico's address, such as connecting through your gateaway to your **router's control page** <br>
  but here, there's a simpler way to find it, just connect the pico to a UART compatible device and read the input from it on a RESET. 
+
+# DISCLAIMER
+USE AT YOUR OWN RISK. THIS PROJECT MIGHT WORK OR NOT AND ITS FUNCTIONALITY DEPENDS HIGHLY ON THE ARCHITECTURE AND TOOLS USED. I AM NOT RESPONSABLE FOR ANYTHING THAT YOU DO WITH IT. Now that I'm done with the warnings, have fun and hope it helps ya :P
