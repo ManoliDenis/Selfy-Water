@@ -10,6 +10,8 @@
 #include "lwip/tcp.h"
 #include "pico/util/queue.h"
 #include "flash_utils.h"
+#include "planta.h"
+#include "pico/flash.h"
 #include "pico/multicore.h"
 #include <string.h>
 
@@ -426,7 +428,8 @@ void core1_worker(void)
 {
     net_msg_t incoming_cmd;
     net_msg_t reply_msg;
-    float moisture = 65.42f; // Dummy variable
+
+    flash_safe_execute_core_init(); //Lets core0 clear Flash
 
     while (1)
     {
@@ -436,22 +439,28 @@ void core1_worker(void)
 
             switch (incoming_cmd.payload[0])
             {
-                case '1':
+                case '1': //PING
+                    planta_set_auto(true);
                     snprintf(reply_msg.payload, sizeof(reply_msg.payload), "OK\n");
                     queue_try_add(&work_to_net_queue, &reply_msg);
                     break;
 
-                case '2':
+                case '2': // WATER
                     snprintf(reply_msg.payload, sizeof(reply_msg.payload), "OK\n");
+                    planta_set_auto(false);
+                    planta_manual_water();//Watering ON 
+                    sleep_ms(5000);
+                    planta_manual_water();//Watering OFF
+                    planta_set_auto(true);
                     queue_try_add(&work_to_net_queue, &reply_msg);
                     break;
 
-                case '3':
-                    snprintf(reply_msg.payload, sizeof(reply_msg.payload), "%.2f\n", moisture);
+                case '3': //READ
+                    snprintf(reply_msg.payload, sizeof(reply_msg.payload), "hum: %u \r lum: %u \r  water_lvl: %u \r\n OK", planta_umiditate(), planta_lumen(), planta_water_level());
                     queue_try_add(&work_to_net_queue, &reply_msg);
                     break;
 
-                case '4':
+                case '4': // Disconnect from network
                     snprintf(reply_msg.payload, sizeof(reply_msg.payload), "OK\n");
                     queue_try_add(&work_to_net_queue, &reply_msg);
                     should_reset = true;
@@ -459,6 +468,7 @@ void core1_worker(void)
             }
         }
 
+        planta_tick();
         sleep_ms(10);
     }
 }
