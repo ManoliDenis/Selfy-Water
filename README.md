@@ -22,7 +22,7 @@ mit inventor  -> https://ai2a.appinventor.mit.edu <br>
 
 ![image](Media/App_Main_Panel.png)
 
-![image](Mdia/App_Main_Panel_Logic.png)
+![image](Media/App_Main_Panel_Logic.png)
 
 ![image](Media/App_Control_Panel.png)
 
